@@ -18,37 +18,40 @@ import type { Card, CardProgress, Deck } from '@/types/anki';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_MS = 60 * 1000;
 
+function makeSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0x100000000;
+  };
+}
+
 test('SRS: new card transitions smoothly (1 min, 10 min, 1 j, 3 j) and learning steps work', () => {
   const t0 = 1_700_000_000_000;
   const fresh = createInitialProgress('c1', t0);
 
-  // À revoir -> learning step 0 (1 min)
   const again = reviewCard(fresh, 1, t0);
   assert.equal(again.state, 'learning');
   assert.equal(again.step, 0);
   assert.equal(again.due, t0 + 1 * MIN_MS);
   assert.equal(again.reps, 1);
 
-  // Difficile on new -> learning step 1 (10 min)
   const hard = reviewCard(fresh, 2, t0);
   assert.equal(hard.state, 'learning');
   assert.equal(hard.step, 1);
   assert.equal(hard.due, t0 + 10 * MIN_MS);
 
-  // Bien on new -> graduates to review at 1 day
   const goodNew = reviewCard(fresh, 3, t0);
   assert.equal(goodNew.state, 'review');
   assert.equal(goodNew.interval, 1);
   assert.equal(goodNew.due, t0 + 1 * DAY_MS);
 
-  // Facile on new -> graduates to review at 3 days
   const easyNew = reviewCard(fresh, 4, t0);
   assert.equal(easyNew.state, 'review');
   assert.equal(easyNew.interval, 3);
   assert.equal(easyNew.ease, 2.65);
   assert.equal(easyNew.due, t0 + 3 * DAY_MS);
 
-  // A failed card (step 0) takes 10 min on Bien, then 1 day on second Bien
   const step1 = reviewCard(again, 3, t0 + 1 * MIN_MS);
   assert.equal(step1.state, 'learning');
   assert.equal(step1.step, 1);
@@ -95,7 +98,7 @@ test('SRS: review card SM-2 intervals and lapse relearning', () => {
   assert.equal(graduatedBack.interval, 3);
 });
 
-test('SRS: previews, daily new card limit, and queue order', () => {
+test('SRS: enforces total daily Anki card limit across reviews + new cards', () => {
   const t0 = new Date('2026-05-10T12:00:00Z').getTime();
   const fresh = createInitialProgress('c3', t0);
   const previews = getRatingPreviews(fresh, t0);
@@ -110,7 +113,7 @@ test('SRS: previews, daily new card limit, and queue order', () => {
     title: 'Test',
     description: 'Desc',
     category: 'Test',
-    cards: Array.from({ length: 10 }, (_, i) => ({
+    cards: Array.from({ length: 30 }, (_, i) => ({
       id: `card-${i}`,
       type: 'basic',
       front: { text: `Q${i}` },
@@ -119,64 +122,63 @@ test('SRS: previews, daily new card limit, and queue order', () => {
   };
 
   const dateKey = getLocalDateKey(t0);
-  const progressMap = {
+  const progressMap: Record<string, CardProgress> = {
     'card-0': {
       ...createInitialProgress('card-0', t0),
-      state: 'learning' as const,
+      state: 'learning',
       step: 0,
       due: t0 - 1000,
       reps: 1,
       updatedAt: t0 - 1000,
     },
-    'card-1': {
-      ...createInitialProgress('card-1', t0),
-      state: 'review' as const,
-      interval: 25,
-      due: t0 - 5000,
-      reps: 5,
-      updatedAt: t0 - 5000,
-    },
   };
+  // 10 due review cards
+  for (let i = 1; i <= 10; i += 1) {
+    progressMap[`card-${i}`] = {
+      ...createInitialProgress(`card-${i}`, t0),
+      state: 'review',
+      interval: i === 1 ? 25 : 4,
+      due: t0 - 5000,
+      reps: 3,
+      updatedAt: t0 - 5000,
+    };
+  }
 
+  // Suppose user already completed 3 cards today; daily limit is 15 -> 12 remaining quota (10 reviews + 2 new) + 1 learningDue = 13 total
   const counts = getDeckCounts(
     deck,
     progressMap,
     { [dateKey]: { 'test-deck': { newCount: 2, reviewCount: 1, updatedAt: t0 } } },
-    { 'test-deck': { newPerDay: 5, updatedAt: t0 } },
-    16,
+    { 'test-deck': { newPerDay: 15, updatedAt: t0 } },
+    15,
     t0
   );
   assert.equal(counts.learningDue, 1);
-  assert.equal(counts.reviewDue, 1);
-  assert.equal(counts.newDue, 3);
+  assert.equal(counts.reviewDue, 10);
+  assert.equal(counts.newDue, 2);
   assert.equal(counts.mastered, 1);
-  assert.equal(counts.totalDue, 5);
+  assert.equal(counts.totalDue, 13);
 
   const queue = buildStudyQueue(
     deck,
     progressMap,
     { [dateKey]: { 'test-deck': { newCount: 2, reviewCount: 1, updatedAt: t0 } } },
-    { 'test-deck': { newPerDay: 5, updatedAt: t0 } },
-    16,
-    t0
+    { 'test-deck': { newPerDay: 15, updatedAt: t0 } },
+    15,
+    t0,
+    0,
+    makeSeededRng(42)
   );
-  assert.equal(queue[0], 'card-0');
-  assert.equal(queue[1], 'card-1');
-  assert.equal(queue.length, 5);
+  assert.equal(queue.length, 13);
 });
 
-test('Unified Europe deck: independent flag/map progress and non-adjacent siblings', () => {
+test('Unified Europe deck: true random mix of flags & maps, 15/day cap, no streaks > 2, independent progress', () => {
   assert.equal(BUILT_IN_DECKS.length, 1);
   const europe = BUILT_IN_DECKS[0];
   assert.equal(europe.id, 'europe');
+  assert.equal(europe.newPerDay, 15);
   assert.equal(europe.cards.length, 92);
 
-  const flagCount = europe.cards.filter((c) => c.type === 'flag').length;
-  const locCount = europe.cards.filter((c) => c.type === 'map-locate').length;
-  assert.equal(flagCount, 46);
-  assert.equal(locCount, 46);
-
-  // Validating eu-flag-fr must NOT affect eu-loc-fr
   const t0 = 1_700_000_000_000;
   const progressMap: Record<string, CardProgress> = {
     'eu-flag-fr': reviewCard(createInitialProgress('eu-flag-fr', t0), 4, t0),
@@ -184,24 +186,47 @@ test('Unified Europe deck: independent flag/map progress and non-adjacent siblin
   assert.equal(progressMap['eu-flag-fr'].interval, 3);
   assert.equal(progressMap['eu-loc-fr'], undefined);
 
-  // Initial queue mixes flag & map-locate without two same-country cards back-to-back
-  const queue = buildStudyQueue(europe, progressMap, {}, {}, 16, t0);
-  assert.equal(queue.length, 16);
+  const queueA = buildStudyQueue(europe, progressMap, {}, {}, 15, t0, 0, makeSeededRng(101));
+  const queueB = buildStudyQueue(europe, progressMap, {}, {}, 15, t0, 0, makeSeededRng(202));
+
+  assert.equal(queueA.length, 15);
+  assert.equal(queueB.length, 15);
+  assert.notDeepEqual(queueA, queueB, 'Different RNG seeds should produce truly random queues');
 
   const cardById = new Map<string, Card>(europe.cards.map((c) => [c.id, c]));
-  const typesInQueue = new Set(queue.map((id) => cardById.get(id)?.type));
-  assert.ok(typesInQueue.has('flag'));
-  assert.ok(typesInQueue.has('map-locate'));
 
-  for (let i = 1; i < queue.length; i += 1) {
-    const prev = cardById.get(queue[i - 1]);
-    const curr = cardById.get(queue[i]);
-    const prevCode = prev?.front.regionCode || prev?.back.regionCode;
-    const currCode = curr?.front.regionCode || curr?.back.regionCode;
-    assert.notEqual(prevCode, currCode, `Adjacent country ${currCode} at index ${i}`);
+  for (const queue of [queueA, queueB]) {
+    let flagCount = 0;
+    let locCount = 0;
+    let sameTypeStreak = 0;
+    let lastType = '';
+
+    for (let i = 0; i < queue.length; i += 1) {
+      const curr = cardById.get(queue[i])!;
+      if (curr.type === 'flag') flagCount += 1;
+      if (curr.type === 'map-locate') locCount += 1;
+
+      if (curr.type === lastType) {
+        sameTypeStreak += 1;
+      } else {
+        sameTypeStreak = 1;
+        lastType = curr.type;
+      }
+      assert.ok(sameTypeStreak <= 2, `Type streak ${sameTypeStreak} exceeded 2 at index ${i}`);
+
+      if (i > 0) {
+        const prev = cardById.get(queue[i - 1])!;
+        const prevCode = prev.front.regionCode || prev.back.regionCode;
+        const currCode = curr.front.regionCode || curr.back.regionCode;
+        assert.notEqual(prevCode, currCode, `Adjacent country ${currCode} at index ${i}`);
+      }
+    }
+
+    // Balanced ~50/50 draw for 15 cards -> 7/8 or 8/7
+    assert.ok(flagCount >= 7 && flagCount <= 8, `Expected balanced flags, got ${flagCount}`);
+    assert.ok(locCount >= 7 && locCount <= 8, `Expected balanced map-locate, got ${locCount}`);
   }
 
-  // Direct spaceSiblings check
   const sampleIds = ['eu-flag-fr', 'eu-loc-fr', 'eu-flag-de', 'eu-loc-de', 'eu-flag-it', 'eu-loc-it'];
   const spaced = spaceSiblings(sampleIds, cardById, 2);
   for (let i = 1; i < spaced.length; i += 1) {

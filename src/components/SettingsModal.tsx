@@ -106,7 +106,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
         <div className="field-group">
           <label htmlFor="default-new-per-day" className="field-label">
-            Nouvelles cartes par jour (par défaut)
+            Limite de cartes Anki par jour (par défaut)
           </label>
           <input
             id="default-new-per-day"

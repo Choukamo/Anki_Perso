@@ -30,6 +30,7 @@ interface UndoEntry {
   queueSnapshot: string[];
   previousProgress: CardProgress | undefined;
   previousWasNew: boolean;
+  previousWasReview: boolean;
 }
 
 function buildInitialSessionQueue(
@@ -86,6 +87,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
   const [goodCount, setGoodCount] = useState(0);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [expandedBackMap, setExpandedBackMap] = useState(false);
+  const [now, setNow] = useState<number>(() => Date.now());
 
   const cardMap = useMemo(() => {
     const map = new Map<string, Card>();
@@ -142,7 +144,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
       const baseProg = prevProg ?? createInitialProgress(currentCard.id);
       const predictedNext = reviewCard(baseProg, rating);
 
-      const { previousProgress, previousWasNew } = recordCardReview(
+      const { previousProgress, previousWasNew, previousWasReview } = recordCardReview(
         deck.id,
         currentCard.id,
         rating
@@ -155,6 +157,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
           queueSnapshot: queue,
           previousProgress,
           previousWasNew,
+          previousWasReview,
         },
       ]);
 
@@ -168,6 +171,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
         if (rating >= 3) setGoodCount((g) => g + 1);
       }
 
+      setNow(Date.now());
       setQueue(nextQueue);
       setCardTurn((t) => t + 1);
       setRevealed(false);
@@ -181,7 +185,14 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
   const handleUndo = useCallback(() => {
     if (practiceMode || undoStack.length === 0) return;
     const last = undoStack[undoStack.length - 1];
-    undoCardReview(deck.id, last.cardId, last.previousProgress, last.previousWasNew);
+    undoCardReview(
+      deck.id,
+      last.cardId,
+      last.previousProgress,
+      last.previousWasNew,
+      last.previousWasReview
+    );
+    setNow(Date.now());
     setQueue(last.queueSnapshot);
     setUndoStack((prev) => prev.slice(0, -1));
     setCardTurn((t) => t + 1);
@@ -223,14 +234,16 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [currentCard, handleRate, handleReveal, handleUndo, revealed]);
 
-  const remainingNewInDeck = useMemo(() => {
+  const remainingExtraEligible = useMemo(() => {
     return deck.cards.filter((c) => {
       const p = store.progress[c.id];
-      return !p || p.state === 'new';
+      return !p || p.state === 'new' || (p.state === 'review' && p.due <= now);
     }).length;
-  }, [deck.cards, store.progress]);
+  }, [deck.cards, now, store.progress]);
 
-  const handleLoadExtraNew = () => {
+  const handleLoadExtraCards = () => {
+    const currentNow = Date.now();
+    setNow(currentNow);
     const nextExtra = extraNewAllowance + 10;
     setExtraNewAllowance(nextExtra);
     const more = buildStudyQueue(
@@ -239,7 +252,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
       store.dailyStats,
       store.deckSettings,
       store.preferences.defaultNewPerDay,
-      Date.now(),
+      currentNow,
       nextExtra
     );
     setQueue(more);
@@ -308,9 +321,9 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
             </div>
 
             <div className="row-gap" style={{ justifyContent: 'center', marginTop: 6 }}>
-              {!practiceMode && remainingNewInDeck > 0 && (
-                <button type="button" className="btn btn-primary" onClick={handleLoadExtraNew}>
-                  +10 nouvelles cartes aujourd’hui
+              {!practiceMode && remainingExtraEligible > 0 && (
+                <button type="button" className="btn btn-primary" onClick={handleLoadExtraCards}>
+                  +10 cartes supplémentaires aujourd’hui
                 </button>
               )}
               <Link href={`/study/${deck.id}?mode=practice`} className="btn btn-secondary">
@@ -358,7 +371,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
                       </h1>
                       {!revealed && (
                         <p className="map-pinch-hint">
-                          Pince avec deux doigts ou utilise +/− pour zoomer
+                          Zoom : deux doigts, molette ou +/−
                         </p>
                       )}
                     </div>
@@ -477,7 +490,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
                               color: 'var(--text-subtle)',
                             }}
                           >
-                            <span>Situation en Europe</span>
+                            <span>Situation en Europe · Zoom molette ou doigts</span>
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm"

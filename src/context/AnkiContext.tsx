@@ -49,12 +49,17 @@ interface AnkiContextValue {
     deckId: string,
     cardId: string,
     rating: Rating
-  ) => { previousProgress: CardProgress | undefined; previousWasNew: boolean };
+  ) => {
+    previousProgress: CardProgress | undefined;
+    previousWasNew: boolean;
+    previousWasReview: boolean;
+  };
   undoCardReview: (
     deckId: string,
     cardId: string,
     previousProgress: CardProgress | undefined,
-    previousWasNew: boolean
+    previousWasNew: boolean,
+    previousWasReview: boolean
   ) => void;
   setDeckNewPerDay: (deckId: string, newPerDay: number) => void;
   setDefaultNewPerDay: (newPerDay: number) => void;
@@ -352,6 +357,7 @@ export function AnkiProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       const prevProg = storeRef.current.progress[cardId];
       const wasNew = !prevProg || prevProg.state === 'new';
+      const wasReview = prevProg?.state === 'review';
       const baseProg = prevProg ?? createInitialProgress(cardId, now);
       const nextProg = reviewCard(baseProg, rating, now);
       const dateKey = getLocalDateKey(now);
@@ -372,7 +378,7 @@ export function AnkiProvider({ children }: { children: React.ReactNode }) {
               ...dayRecord,
               [deckId]: {
                 newCount: deckDay.newCount + (wasNew ? 1 : 0),
-                reviewCount: deckDay.reviewCount + (wasNew ? 0 : 1),
+                reviewCount: deckDay.reviewCount + (wasReview ? 1 : 0),
                 updatedAt: now,
               },
             },
@@ -381,7 +387,7 @@ export function AnkiProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      return { previousProgress: prevProg, previousWasNew: wasNew };
+      return { previousProgress: prevProg, previousWasNew: wasNew, previousWasReview: wasReview };
     },
     [mutateStore]
   );
@@ -391,7 +397,8 @@ export function AnkiProvider({ children }: { children: React.ReactNode }) {
       deckId: string,
       cardId: string,
       previousProgress: CardProgress | undefined,
-      previousWasNew: boolean
+      previousWasNew: boolean,
+      previousWasReview: boolean
     ) => {
       const now = Date.now();
       const dateKey = getLocalDateKey(now);
@@ -412,7 +419,7 @@ export function AnkiProvider({ children }: { children: React.ReactNode }) {
             ...dayRecord,
             [deckId]: {
               newCount: Math.max(0, deckDay.newCount - (previousWasNew ? 1 : 0)),
-              reviewCount: Math.max(0, deckDay.reviewCount - (previousWasNew ? 0 : 1)),
+              reviewCount: Math.max(0, deckDay.reviewCount - (previousWasReview ? 1 : 0)),
               updatedAt: now,
             },
           };

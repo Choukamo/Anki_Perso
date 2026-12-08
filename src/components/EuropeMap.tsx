@@ -67,6 +67,7 @@ export function EuropeMap({
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const touchPinchActiveRef = useRef(false);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -169,15 +170,20 @@ export function EuropeMap({
     applyView(1, { x: 0, y: 0 });
   }, [applyView]);
 
-  // Support trackpad pinch (ctrl+wheel) and prevent iOS Safari gesture page zoom on the map
+  // Wheel zoom (mouse wheel & trackpad pinch), native two-finger TouchEvent pinch, and iOS gesture prevention
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
 
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const factor = Math.exp(-e.deltaY * 0.008);
+      let deltaPx = e.deltaY;
+      if (e.deltaMode === 1) deltaPx *= 28;
+      else if (e.deltaMode === 2) deltaPx *= 300;
+      if (deltaPx === 0) return;
+
+      const sensitivity = e.ctrlKey || e.metaKey ? 0.01 : 0.0024;
+      const factor = Math.exp(-deltaPx * sensitivity);
       const startZoom = zoomRef.current;
       const startPan = panRef.current;
       const nextZoom = clampZoom(startZoom * factor);
@@ -195,19 +201,91 @@ export function EuropeMap({
       applyView(nextZoom, nextPan);
     };
 
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        touchPinchActiveRef.current = true;
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+        pinchRef.current = {
+          active: true,
+          startDist: dist,
+          startMidSvg: clientToSvg((t1.clientX + t2.clientX) / 2, (t1.clientY + t2.clientY) / 2),
+          startZoom: zoomRef.current,
+          startPan: panRef.current,
+        };
+        dragRef.current.active = false;
+        suppressClicksTemporarily(400);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault();
+        touchPinchActiveRef.current = true;
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const dist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
+        const midSvg = clientToSvg((t1.clientX + t2.clientX) / 2, (t1.clientY + t2.clientY) / 2);
+
+        if (!pinchRef.current.active) {
+          pinchRef.current = {
+            active: true,
+            startDist: dist,
+            startMidSvg: midSvg,
+            startZoom: zoomRef.current,
+            startPan: panRef.current,
+          };
+        }
+
+        const { startDist, startMidSvg, startZoom, startPan } = pinchRef.current;
+        const nextZoom = clampZoom(startZoom * (dist / startDist));
+        const cx = mapData.width / 2;
+        const cy = mapData.height / 2;
+        const u = (startMidSvg.x - cx - startPan.x) / startZoom + cx;
+        const v = (startMidSvg.y - cy - startPan.y) / startZoom + cy;
+        applyView(nextZoom, {
+          x: midSvg.x - cx - (u - cx) * nextZoom,
+          y: midSvg.y - cy - (v - cy) * nextZoom,
+        });
+        suppressClicksTemporarily(400);
+      } else if (e.touches.length === 1 && zoomRef.current > 1.01) {
+        // Prevent outer page vertical scroll while panning a zoomed map on mobile
+        e.preventDefault();
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (touchPinchActiveRef.current && e.touches.length < 2) {
+        touchPinchActiveRef.current = false;
+        pinchRef.current.active = false;
+        dragRef.current.active = false;
+        suppressClicksTemporarily(350);
+      }
+    };
+
     const preventGesture = (e: Event) => {
       e.preventDefault();
     };
 
     svg.addEventListener('wheel', onWheel, { passive: false });
+    svg.addEventListener('touchstart', onTouchStart, { passive: false });
+    svg.addEventListener('touchmove', onTouchMove, { passive: false });
+    svg.addEventListener('touchend', onTouchEnd, { passive: true });
+    svg.addEventListener('touchcancel', onTouchEnd, { passive: true });
     svg.addEventListener('gesturestart', preventGesture, { passive: false });
     svg.addEventListener('gesturechange', preventGesture, { passive: false });
     return () => {
       svg.removeEventListener('wheel', onWheel);
+      svg.removeEventListener('touchstart', onTouchStart);
+      svg.removeEventListener('touchmove', onTouchMove);
+      svg.removeEventListener('touchend', onTouchEnd);
+      svg.removeEventListener('touchcancel', onTouchEnd);
       svg.removeEventListener('gesturestart', preventGesture);
       svg.removeEventListener('gesturechange', preventGesture);
     };
-  }, [applyView, clientToSvg]);
+  }, [applyView, clientToSvg, suppressClicksTemporarily]);
 
   const startPinchFromActivePointers = useCallback(() => {
     const pts = Array.from(activePointersRef.current.values());
@@ -231,6 +309,8 @@ export function EuropeMap({
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
+    if (touchPinchActiveRef.current) return;
+
     if (activePointersRef.current.size >= 2) {
       startPinchFromActivePointers();
       return;
@@ -251,6 +331,8 @@ export function EuropeMap({
     if (activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
+
+    if (touchPinchActiveRef.current) return;
 
     if (activePointersRef.current.size >= 2) {
       if (!pinchRef.current.active) {
@@ -294,18 +376,19 @@ export function EuropeMap({
   };
 
   const handlePointerEnd = (e: React.PointerEvent<SVGSVGElement>) => {
-    const hadPinch = pinchRef.current.active || activePointersRef.current.size >= 2;
+    const hadPinch =
+      touchPinchActiveRef.current || pinchRef.current.active || activePointersRef.current.size >= 2;
     activePointersRef.current.delete(e.pointerId);
 
-    if (activePointersRef.current.size < 2) {
+    if (activePointersRef.current.size < 2 && !touchPinchActiveRef.current) {
       pinchRef.current.active = false;
     }
 
     if (hadPinch) {
-      suppressClicksTemporarily(320);
+      suppressClicksTemporarily(350);
     }
 
-    if (activePointersRef.current.size === 1) {
+    if (activePointersRef.current.size === 1 && !touchPinchActiveRef.current) {
       const [remainingId, remainingPt] = Array.from(activePointersRef.current.entries())[0];
       dragRef.current = {
         active: true,
@@ -481,55 +564,51 @@ export function EuropeMap({
         </span>
       )}
 
-      {!compact ? (
-        <div className="map-controls" aria-label="Contrôles de la carte">
+      <div
+        className={`map-controls ${compact ? 'compact' : ''}`}
+        aria-label="Contrôles de la carte"
+      >
+        <button
+          type="button"
+          className="map-ctrl-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleZoom(0.65);
+          }}
+          disabled={zoom >= MAX_ZOOM}
+          aria-label="Zoomer"
+          title="Zoomer"
+        >
+          <Plus size={compact ? 14 : 16} />
+        </button>
+        <button
+          type="button"
+          className="map-ctrl-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleZoom(-0.65);
+          }}
+          disabled={zoom <= MIN_ZOOM}
+          aria-label="Dézoomer"
+          title="Dézoomer"
+        >
+          <Minus size={compact ? 14 : 16} />
+        </button>
+        {isZoomed && (
           <button
             type="button"
             className="map-ctrl-btn"
-            onClick={() => handleZoom(0.65)}
-            disabled={zoom >= MAX_ZOOM}
-            aria-label="Zoomer"
-            title="Zoomer"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleReset();
+            }}
+            aria-label="Réinitialiser la vue"
+            title="Réinitialiser la vue"
           >
-            <Plus size={16} />
+            <RotateCcw size={compact ? 13 : 15} />
           </button>
-          <button
-            type="button"
-            className="map-ctrl-btn"
-            onClick={() => handleZoom(-0.65)}
-            disabled={zoom <= MIN_ZOOM}
-            aria-label="Dézoomer"
-            title="Dézoomer"
-          >
-            <Minus size={16} />
-          </button>
-          {isZoomed && (
-            <button
-              type="button"
-              className="map-ctrl-btn"
-              onClick={handleReset}
-              aria-label="Réinitialiser la vue"
-              title="Réinitialiser la vue"
-            >
-              <RotateCcw size={15} />
-            </button>
-          )}
-        </div>
-      ) : (
-        isZoomed && (
-          <div className="map-controls" aria-label="Réinitialiser le zoom">
-            <button
-              type="button"
-              className="map-ctrl-btn"
-              onClick={handleReset}
-              aria-label="Réinitialiser la vue"
-              title="Réinitialiser la vue"
-            >
-              <RotateCcw size={15} />
-            </button>
-          </div>
-        )
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -866,6 +866,11 @@ select:focus-visible {
   display: block;
   width: 100%;
   height: auto;
+  touch-action: none;
+}
+
+.map-svg * {
+  touch-action: none;
 }
 
 .map-zoom-badge {
@@ -1003,6 +1008,18 @@ select:focus-visible {
 
 .map-ctrl-btn:hover {
   background: var(--surface-elevated);
+}
+
+.map-controls.compact {
+  right: 8px;
+  bottom: 8px;
+  gap: 3px;
+}
+
+.map-controls.compact .map-ctrl-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
 }
 
 .map-feedback-banner {

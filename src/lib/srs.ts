@@ -15,7 +15,7 @@ export const EASY_INTERVAL_DAYS = 3;
 export const MIN_EASE = 1.3;
 export const INITIAL_EASE = 2.5;
 export const LEARN_AHEAD_MS = 20 * 60 * 1000;
-export const DEFAULT_NEW_PER_DAY = 16;
+export const DEFAULT_NEW_PER_DAY = 15;
 
 const MIN_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -337,13 +337,14 @@ export function getDeckCounts(
   now: number = Date.now()
 ): DeckCounts {
   const todayKey = getLocalDateKey(now);
-  const newLimitToday = deckSettings[deck.id]?.newPerDay ?? deck.newPerDay ?? defaultNewPerDay;
-  const newStudiedToday = dailyStats[todayKey]?.[deck.id]?.newCount ?? 0;
-  const remainingNewQuota = Math.max(0, newLimitToday - newStudiedToday);
+  const dailyLimit = deckSettings[deck.id]?.newPerDay ?? deck.newPerDay ?? defaultNewPerDay;
+  const deckDay = dailyStats[todayKey]?.[deck.id];
+  const studiedToday = (deckDay?.newCount ?? 0) + (deckDay?.reviewCount ?? 0);
+  const remainingQuota = Math.max(0, dailyLimit - studiedToday);
 
   let rawNew = 0;
   let learningDue = 0;
-  let reviewDue = 0;
+  let rawReviewDue = 0;
   let mastered = 0;
 
   for (const card of deck.cards) {
@@ -356,7 +357,7 @@ export function getDeckCounts(
       }
     } else if (prog.state === 'review') {
       if (prog.due <= now) {
-        reviewDue += 1;
+        rawReviewDue += 1;
       }
       if (prog.interval >= 21) {
         mastered += 1;
@@ -364,7 +365,8 @@ export function getDeckCounts(
     }
   }
 
-  const newDue = Math.min(rawNew, remainingNewQuota);
+  const reviewDue = Math.min(rawReviewDue, remainingQuota);
+  const newDue = Math.min(rawNew, Math.max(0, remainingQuota - reviewDue));
   return {
     newDue,
     learningDue,
@@ -372,8 +374,8 @@ export function getDeckCounts(
     totalDue: newDue + learningDue + reviewDue,
     mastered,
     total: deck.cards.length,
-    newStudiedToday,
-    newLimitToday,
+    newStudiedToday: studiedToday,
+    newLimitToday: dailyLimit,
   };
 }
 
@@ -382,36 +384,123 @@ function getCardSiblingKey(card: Card | undefined): string | null {
   return card.front.regionCode || card.back.regionCode || null;
 }
 
+export function shuffleWithRng<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export function pickBalancedRandomNew(
+  newCardIds: string[],
+  cardById: Map<string, Card>,
+  limit: number,
+  rng: () => number = Math.random
+): string[] {
+  if (limit <= 0 || newCardIds.length === 0) return [];
+
+  const buckets = new Map<string, string[]>();
+  for (const id of newCardIds) {
+    const type = cardById.get(id)?.type ?? 'basic';
+    const list = buckets.get(type);
+    if (list) {
+      list.push(id);
+    } else {
+      buckets.set(type, [id]);
+    }
+  }
+
+  const shuffledGroups = shuffleWithRng(
+    Array.from(buckets.values()).map((group) => shuffleWithRng(group, rng)),
+    rng
+  );
+
+  const picked: string[] = [];
+  let round = 0;
+  while (picked.length < limit) {
+    let addedInRound = false;
+    for (const group of shuffledGroups) {
+      if (round < group.length && picked.length < limit) {
+        picked.push(group[round]);
+        addedInRound = true;
+      }
+    }
+    if (!addedInRound) break;
+    round += 1;
+  }
+
+  return picked;
+}
+
+export function mixAndSpaceCards(
+  cardIds: string[],
+  cardById: Map<string, Card>,
+  minCountryGap: number = 3,
+  maxSameTypeStreak: number = 2
+): string[] {
+  const remaining = [...cardIds];
+  const result: string[] = [];
+  const recentKeys: (string | null)[] = [];
+  const recentTypes: string[] = [];
+
+  while (remaining.length > 0) {
+    let pickIdx = -1;
+
+    // 1. Respect both country spacing and max same-type streak
+    const disallowedType =
+      recentTypes.length >= maxSameTypeStreak &&
+      recentTypes
+        .slice(-maxSameTypeStreak)
+        .every((t) => t === recentTypes[recentTypes.length - 1])
+        ? recentTypes[recentTypes.length - 1]
+        : null;
+
+    for (let gap = minCountryGap; gap >= 1; gap -= 1) {
+      const windowKeys = new Set(
+        recentKeys.slice(-gap).filter((k): k is string => k !== null)
+      );
+      pickIdx = remaining.findIndex((id) => {
+        const card = cardById.get(id);
+        const key = getCardSiblingKey(card);
+        const typeOk = !disallowedType || card?.type !== disallowedType;
+        return (!key || !windowKeys.has(key)) && typeOk;
+      });
+      if (pickIdx !== -1) break;
+    }
+
+    // 2. Fallback: respect country spacing even if type streak must continue
+    if (pickIdx === -1) {
+      for (let gap = minCountryGap; gap >= 1; gap -= 1) {
+        const windowKeys = new Set(
+          recentKeys.slice(-gap).filter((k): k is string => k !== null)
+        );
+        pickIdx = remaining.findIndex((id) => {
+          const key = getCardSiblingKey(cardById.get(id));
+          return !key || !windowKeys.has(key);
+        });
+        if (pickIdx !== -1) break;
+      }
+    }
+
+    if (pickIdx === -1) pickIdx = 0;
+    const [chosenId] = remaining.splice(pickIdx, 1);
+    const chosenCard = cardById.get(chosenId);
+    result.push(chosenId);
+    recentKeys.push(getCardSiblingKey(chosenCard));
+    recentTypes.push(chosenCard?.type ?? 'basic');
+  }
+
+  return result;
+}
+
 export function spaceSiblings(
   cardIds: string[],
   cardById: Map<string, Card>,
   minGap: number = 3
 ): string[] {
-  const remaining = [...cardIds];
-  const result: string[] = [];
-  const recentKeys: (string | null)[] = [];
-
-  while (remaining.length > 0) {
-    let pickIdx = -1;
-
-    for (let gap = minGap; gap >= 1; gap -= 1) {
-      const windowKeys = new Set(
-        recentKeys.slice(-gap).filter((k): k is string => k !== null)
-      );
-      pickIdx = remaining.findIndex((id) => {
-        const key = getCardSiblingKey(cardById.get(id));
-        return !key || !windowKeys.has(key);
-      });
-      if (pickIdx !== -1) break;
-    }
-
-    if (pickIdx === -1) pickIdx = 0;
-    const [chosenId] = remaining.splice(pickIdx, 1);
-    result.push(chosenId);
-    recentKeys.push(getCardSiblingKey(cardById.get(chosenId)));
-  }
-
-  return result;
+  return mixAndSpaceCards(cardIds, cardById, minGap, 2);
 }
 
 export function buildStudyQueue(
@@ -421,17 +510,19 @@ export function buildStudyQueue(
   deckSettings: Record<string, DeckSettings>,
   defaultNewPerDay: number = DEFAULT_NEW_PER_DAY,
   now: number = Date.now(),
-  extraNewAllowance: number = 0
+  extraAllowance: number = 0,
+  rng: () => number = Math.random
 ): string[] {
   const todayKey = getLocalDateKey(now);
-  const baseLimit = deckSettings[deck.id]?.newPerDay ?? deck.newPerDay ?? defaultNewPerDay;
-  const newStudiedToday = dailyStats[todayKey]?.[deck.id]?.newCount ?? 0;
-  const remainingNewQuota = Math.max(0, baseLimit + extraNewAllowance - newStudiedToday);
+  const dailyLimit = deckSettings[deck.id]?.newPerDay ?? deck.newPerDay ?? defaultNewPerDay;
+  const deckDay = dailyStats[todayKey]?.[deck.id];
+  const studiedToday = (deckDay?.newCount ?? 0) + (deckDay?.reviewCount ?? 0);
+  const remainingQuota = Math.max(0, dailyLimit + extraAllowance - studiedToday);
 
   const cardById = new Map<string, Card>();
   const learningNow: { id: string; due: number }[] = [];
   const learningAhead: { id: string; due: number }[] = [];
-  const reviewDue: { id: string; due: number }[] = [];
+  const reviewDue: string[] = [];
   const newCards: string[] = [];
 
   for (const card of deck.cards) {
@@ -446,39 +537,27 @@ export function buildStudyQueue(
         learningAhead.push({ id: card.id, due: prog.due });
       }
     } else if (prog.state === 'review' && prog.due <= now) {
-      reviewDue.push({ id: card.id, due: prog.due });
+      reviewDue.push(card.id);
     }
   }
 
   learningNow.sort((a, b) => a.due - b.due);
   learningAhead.sort((a, b) => a.due - b.due);
-  reviewDue.sort((a, b) => a.due - b.due);
 
-  const selectedNew = newCards.slice(0, remainingNewQuota);
+  const selectedReviews = shuffleWithRng(reviewDue, rng).slice(0, remainingQuota);
+  const remainingForNew = Math.max(0, remainingQuota - selectedReviews.length);
+  const selectedNew = pickBalancedRandomNew(newCards, cardById, remainingForNew, rng);
 
-  // Interleave reviews and new cards cleanly while prioritizing overdue learning cards first
-  const mixed: string[] = [];
-  const revIds = reviewDue.map((x) => x.id);
-  let r = 0;
-  let n = 0;
-  while (r < revIds.length || n < selectedNew.length) {
-    for (let i = 0; i < 3 && r < revIds.length; i += 1) {
-      mixed.push(revIds[r++]);
-    }
-    if (n < selectedNew.length) {
-      mixed.push(selectedNew[n++]);
-    }
-  }
+  const activePool = shuffleWithRng(
+    [...learningNow.map((x) => x.id), ...selectedReviews, ...selectedNew],
+    rng
+  );
+  const spacedPool = mixAndSpaceCards(activePool, cardById, 3, 2);
 
-  const spacedMixed = spaceSiblings(mixed, cardById, 3);
-
-  return spaceSiblings(
-    [
-      ...learningNow.map((x) => x.id),
-      ...spacedMixed,
-      ...learningAhead.map((x) => x.id),
-    ],
+  return mixAndSpaceCards(
+    [...spacedPool, ...learningAhead.map((x) => x.id)],
     cardById,
+    2,
     2
   );
 }

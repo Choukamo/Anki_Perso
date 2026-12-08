@@ -247,7 +247,7 @@ export default function DeckDetailPage() {
                 htmlFor="deck-new-limit"
                 style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}
               >
-                Nouvelles cartes / jour :
+                Cartes Anki / jour :
               </label>
               <input
                 id="deck-new-limit"

@@ -4,7 +4,7 @@
   "description": "Les 46 pays souverains d’Europe : drapeaux, capitales et localisation sur la carte (progression indépendante par compétence).",
   "category": "Géographie",
   "icon": "globe",
-  "newPerDay": 16,
+  "newPerDay": 15,
   "cards": [
     {
       "id": "eu-flag-fr",
