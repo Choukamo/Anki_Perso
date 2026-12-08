@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import rawMap from '@/data/maps/europe-map.json';
+import { FlagView } from './FlagView';
 
 interface MapRegion {
   code: string;
@@ -437,6 +438,26 @@ export function EuropeMap({
   const transform = `translate(${cx + pan.x}, ${cy + pan.y}) scale(${zoom}) translate(${-cx}, ${-cy})`;
   const isZoomed = zoom > 1.05;
 
+  let wrongLabelPos: { leftPct: number; topPct: number; below: boolean } | null = null;
+  if (showCorrectionLine && guessedRegion) {
+    const sx = (guessedRegion.pin[0] - cx) * zoom + cx + pan.x;
+    const sy = (guessedRegion.pin[1] - cy) * zoom + cy + pan.y;
+    if (
+      sx >= -10 &&
+      sx <= mapData.width + 10 &&
+      sy >= -10 &&
+      sy <= mapData.height + 10
+    ) {
+      const rawLeftPct = (sx / mapData.width) * 100;
+      const rawTopPct = (sy / mapData.height) * 100;
+      wrongLabelPos = {
+        leftPct: Math.max(15, Math.min(85, rawLeftPct)),
+        topPct: Math.max(8, Math.min(92, rawTopPct)),
+        below: rawTopPct < 18,
+      };
+    }
+  }
+
   return (
     <div
       className={`map-container ${compact ? 'compact' : ''}`}
@@ -543,6 +564,19 @@ export function EuropeMap({
             })}
           </g>
 
+          {/* Anchor dot on wrongly guessed non-microstate country */}
+          {showCorrectionLine && !guessedRegion.needsPin && (
+            <circle
+              cx={guessedRegion.pin[0]}
+              cy={guessedRegion.pin[1]}
+              r={3.8 / Math.sqrt(zoom)}
+              fill="#ffffff"
+              stroke="var(--danger)"
+              strokeWidth={2 / Math.sqrt(zoom)}
+              pointerEvents="none"
+            />
+          )}
+
           {/* Highlight pin for target in highlight mode when it's a normal small country or island */}
           {targetRegion && !targetRegion.needsPin && (mode === 'highlight' || !interactive) && (
             <circle
@@ -557,6 +591,24 @@ export function EuropeMap({
           )}
         </g>
       </svg>
+
+      {showCorrectionLine && wrongLabelPos && (
+        <div
+          className="map-wrong-label"
+          data-below={wrongLabelPos.below ? 'true' : 'false'}
+          style={{
+            left: `${wrongLabelPos.leftPct.toFixed(2)}%`,
+            top: `${wrongLabelPos.topPct.toFixed(2)}%`,
+          }}
+        >
+          <FlagView
+            code={guessedRegion.code.toLowerCase()}
+            label={guessedRegion.name}
+            size="xs"
+          />
+          <span>{guessedRegion.name}</span>
+        </div>
+      )}
 
       {isZoomed && (
         <span className="map-zoom-badge" aria-live="polite">

@@ -5,7 +5,7 @@ import React from 'react';
 interface FlagViewProps {
   code: string;
   label?: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
 }
 
 export function FlagView({ code, label, size = 'lg' }: FlagViewProps) {
