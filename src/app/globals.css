@@ -853,6 +853,11 @@ select:focus-visible {
   touch-action: none;
 }
 
+.map-container:not(.compact) {
+  max-width: min(100%, 545px);
+  margin: 0 auto;
+}
+
 .map-container.compact {
   border-radius: var(--radius-md);
 }
@@ -861,6 +866,23 @@ select:focus-visible {
   display: block;
   width: 100%;
   height: auto;
+}
+
+.map-zoom-badge {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  font-family: var(--font-mono), monospace;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  z-index: 4;
 }
 
 .map-context-path {
@@ -1380,6 +1402,23 @@ select:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+
+.map-pinch-hint {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-subtle);
+}
+
+.type-chip {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 @keyframes spin {

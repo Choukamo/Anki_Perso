@@ -1,13 +1,21 @@
-import type { CardProgress, Deck, DeckCounts, DeckSettings, DailyDeckStats, Rating } from '@/types/anki';
+import type {
+  Card,
+  CardProgress,
+  DailyDeckStats,
+  Deck,
+  DeckCounts,
+  DeckSettings,
+  Rating,
+} from '@/types/anki';
 
 export const LEARNING_STEPS_MIN = [1, 10] as const;
 export const RELEARNING_STEPS_MIN = [10] as const;
 export const GRADUATING_INTERVAL_DAYS = 1;
-export const EASY_INTERVAL_DAYS = 4;
+export const EASY_INTERVAL_DAYS = 3;
 export const MIN_EASE = 1.3;
 export const INITIAL_EASE = 2.5;
 export const LEARN_AHEAD_MS = 20 * 60 * 1000;
-export const DEFAULT_NEW_PER_DAY = 15;
+export const DEFAULT_NEW_PER_DAY = 16;
 
 const MIN_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,9 +54,7 @@ export function reviewCard(
 ): CardProgress {
   const nextReps = current.reps + 1;
 
-  if (current.state === 'new' || current.state === 'learning') {
-    const step = current.state === 'new' ? 0 : Math.max(0, current.step);
-
+  if (current.state === 'new') {
     if (rating === 1) {
       return {
         ...current,
@@ -62,31 +68,18 @@ export function reviewCard(
     }
 
     if (rating === 2) {
-      const delayMin = step === 0 ? 6 : LEARNING_STEPS_MIN[Math.min(step, LEARNING_STEPS_MIN.length - 1)];
       return {
         ...current,
         state: 'learning',
-        step,
+        step: 1,
         reps: nextReps,
-        due: now + delayMin * MIN_MS,
+        due: now + LEARNING_STEPS_MIN[1] * MIN_MS,
         lastReview: now,
         updatedAt: now,
       };
     }
 
     if (rating === 3) {
-      const nextStep = step + 1;
-      if (nextStep < LEARNING_STEPS_MIN.length) {
-        return {
-          ...current,
-          state: 'learning',
-          step: nextStep,
-          reps: nextReps,
-          due: now + LEARNING_STEPS_MIN[nextStep] * MIN_MS,
-          lastReview: now,
-          updatedAt: now,
-        };
-      }
       return {
         ...current,
         state: 'review',
@@ -113,11 +106,78 @@ export function reviewCard(
     };
   }
 
+  if (current.state === 'learning') {
+    const step = Math.max(0, current.step);
+
+    if (rating === 1) {
+      return {
+        ...current,
+        state: 'learning',
+        step: 0,
+        reps: nextReps,
+        due: now + LEARNING_STEPS_MIN[0] * MIN_MS,
+        lastReview: now,
+        updatedAt: now,
+      };
+    }
+
+    if (rating === 2) {
+      const delayMin = step === 0 ? 6 : LEARNING_STEPS_MIN[1];
+      return {
+        ...current,
+        state: 'learning',
+        step,
+        reps: nextReps,
+        due: now + delayMin * MIN_MS,
+        lastReview: now,
+        updatedAt: now,
+      };
+    }
+
+    if (rating === 3) {
+      if (step === 0) {
+        return {
+          ...current,
+          state: 'learning',
+          step: 1,
+          reps: nextReps,
+          due: now + LEARNING_STEPS_MIN[1] * MIN_MS,
+          lastReview: now,
+          updatedAt: now,
+        };
+      }
+      return {
+        ...current,
+        state: 'review',
+        step: 0,
+        interval: GRADUATING_INTERVAL_DAYS,
+        reps: nextReps,
+        due: now + GRADUATING_INTERVAL_DAYS * DAY_MS,
+        lastReview: now,
+        updatedAt: now,
+      };
+    }
+
+    // rating === 4 (Facile)
+    const easyInterval = step === 0 ? GRADUATING_INTERVAL_DAYS : EASY_INTERVAL_DAYS;
+    return {
+      ...current,
+      state: 'review',
+      step: 0,
+      interval: easyInterval,
+      ease: step === 0 ? current.ease : roundEase(current.ease + 0.15),
+      reps: nextReps,
+      due: now + easyInterval * DAY_MS,
+      lastReview: now,
+      updatedAt: now,
+    };
+  }
+
   if (current.state === 'review') {
     const baseInterval = Math.max(1, current.interval);
 
     if (rating === 1) {
-      const lapsedInterval = Math.max(1, Math.round(baseInterval * 0.2));
+      const lapsedInterval = Math.max(1, Math.round(baseInterval * 0.25));
       return {
         ...current,
         state: 'relearning',
@@ -178,8 +238,6 @@ export function reviewCard(
   }
 
   // state === 'relearning'
-  const step = Math.max(0, current.step);
-
   if (rating === 1) {
     return {
       ...current,
@@ -193,31 +251,18 @@ export function reviewCard(
   }
 
   if (rating === 2) {
-    const delayMin = Math.round(RELEARNING_STEPS_MIN[Math.min(step, RELEARNING_STEPS_MIN.length - 1)] * 1.5);
     return {
       ...current,
       state: 'relearning',
-      step,
+      step: 0,
       reps: nextReps,
-      due: now + delayMin * MIN_MS,
+      due: now + RELEARNING_STEPS_MIN[0] * MIN_MS,
       lastReview: now,
       updatedAt: now,
     };
   }
 
   if (rating === 3) {
-    const nextStep = step + 1;
-    if (nextStep < RELEARNING_STEPS_MIN.length) {
-      return {
-        ...current,
-        state: 'relearning',
-        step: nextStep,
-        reps: nextReps,
-        due: now + RELEARNING_STEPS_MIN[nextStep] * MIN_MS,
-        lastReview: now,
-        updatedAt: now,
-      };
-    }
     const gradInterval = Math.max(1, current.interval);
     return {
       ...current,
@@ -332,6 +377,43 @@ export function getDeckCounts(
   };
 }
 
+function getCardSiblingKey(card: Card | undefined): string | null {
+  if (!card) return null;
+  return card.front.regionCode || card.back.regionCode || null;
+}
+
+export function spaceSiblings(
+  cardIds: string[],
+  cardById: Map<string, Card>,
+  minGap: number = 3
+): string[] {
+  const remaining = [...cardIds];
+  const result: string[] = [];
+  const recentKeys: (string | null)[] = [];
+
+  while (remaining.length > 0) {
+    let pickIdx = -1;
+
+    for (let gap = minGap; gap >= 1; gap -= 1) {
+      const windowKeys = new Set(
+        recentKeys.slice(-gap).filter((k): k is string => k !== null)
+      );
+      pickIdx = remaining.findIndex((id) => {
+        const key = getCardSiblingKey(cardById.get(id));
+        return !key || !windowKeys.has(key);
+      });
+      if (pickIdx !== -1) break;
+    }
+
+    if (pickIdx === -1) pickIdx = 0;
+    const [chosenId] = remaining.splice(pickIdx, 1);
+    result.push(chosenId);
+    recentKeys.push(getCardSiblingKey(cardById.get(chosenId)));
+  }
+
+  return result;
+}
+
 export function buildStudyQueue(
   deck: Deck,
   progressMap: Record<string, CardProgress>,
@@ -346,12 +428,14 @@ export function buildStudyQueue(
   const newStudiedToday = dailyStats[todayKey]?.[deck.id]?.newCount ?? 0;
   const remainingNewQuota = Math.max(0, baseLimit + extraNewAllowance - newStudiedToday);
 
+  const cardById = new Map<string, Card>();
   const learningNow: { id: string; due: number }[] = [];
   const learningAhead: { id: string; due: number }[] = [];
   const reviewDue: { id: string; due: number }[] = [];
   const newCards: string[] = [];
 
   for (const card of deck.cards) {
+    cardById.set(card.id, card);
     const prog = progressMap[card.id];
     if (!prog || prog.state === 'new') {
       newCards.push(card.id);
@@ -386,9 +470,15 @@ export function buildStudyQueue(
     }
   }
 
-  return [
-    ...learningNow.map((x) => x.id),
-    ...mixed,
-    ...learningAhead.map((x) => x.id),
-  ];
+  const spacedMixed = spaceSiblings(mixed, cardById, 3);
+
+  return spaceSiblings(
+    [
+      ...learningNow.map((x) => x.id),
+      ...spacedMixed,
+      ...learningAhead.map((x) => x.id),
+    ],
+    cardById,
+    2
+  );
 }

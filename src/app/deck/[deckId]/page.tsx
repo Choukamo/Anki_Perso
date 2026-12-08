@@ -19,6 +19,20 @@ import { formatIntervalDuration, getDeckCounts } from '@/lib/srs';
 import type { CardProgress } from '@/types/anki';
 
 type CardFilter = 'all' | 'new' | 'learning' | 'due' | 'mastered';
+type CardTypeFilter = 'all' | 'flag' | 'map-locate';
+
+function getCardTypeLabel(type: string): string {
+  switch (type) {
+    case 'flag':
+      return 'Drapeau';
+    case 'map-locate':
+      return 'Carte';
+    case 'map-identify':
+      return 'Territoire';
+    default:
+      return 'Carte';
+  }
+}
 
 function getCardStatusInfo(prog: CardProgress | undefined, now: number): {
   label: string;
@@ -62,6 +76,7 @@ export default function DeckDetailPage() {
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CardFilter>('all');
+  const [typeFilter, setTypeFilter] = useState<CardTypeFilter>('all');
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -77,6 +92,12 @@ export default function DeckDetailPage() {
     const id = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(id);
   }, []);
+
+  const hasMixedTypes = useMemo(() => {
+    if (!deck) return false;
+    const types = new Set(deck.cards.map((c) => c.type));
+    return types.has('flag') && types.has('map-locate');
+  }, [deck]);
 
   const counts = useMemo(() => {
     if (!deck) return null;
@@ -94,6 +115,7 @@ export default function DeckDetailPage() {
     if (!deck) return [];
     const q = query.trim().toLowerCase();
     return deck.cards.filter((card) => {
+      if (typeFilter !== 'all' && card.type !== typeFilter) return false;
       const prog = store.progress[card.id];
       if (filter === 'new' && prog && prog.state !== 'new') return false;
       if (
@@ -122,7 +144,7 @@ export default function DeckDetailPage() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [deck, filter, now, query, store.progress]);
+  }, [deck, filter, now, query, store.progress, typeFilter]);
 
   if (!deck || !counts) {
     return (
@@ -393,26 +415,50 @@ export default function DeckDetailPage() {
             />
           </div>
 
-          <div className="category-tabs" style={{ margin: 0 }}>
-            {(
-              [
-                ['all', `Toutes (${deck.cards.length})`],
-                ['new', 'Nouvelles'],
-                ['learning', 'En cours'],
-                ['due', 'À réviser'],
-                ['mastered', 'Maîtrisées'],
-              ] as [CardFilter, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className="tab-chip"
-                data-active={filter === key}
-                onClick={() => setFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+            {hasMixedTypes && (
+              <div className="category-tabs" style={{ margin: 0 }} aria-label="Filtrer par compétence">
+                {(
+                  [
+                    ['all', 'Toutes compétences'],
+                    ['flag', 'Drapeaux'],
+                    ['map-locate', 'Carte'],
+                  ] as [CardTypeFilter, string][]
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="tab-chip"
+                    data-active={typeFilter === key}
+                    onClick={() => setTypeFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="category-tabs" style={{ margin: 0 }}>
+              {(
+                [
+                  ['all', `Toutes (${deck.cards.length})`],
+                  ['new', 'Nouvelles'],
+                  ['learning', 'En cours'],
+                  ['due', 'À réviser'],
+                  ['mastered', 'Maîtrisées'],
+                ] as [CardFilter, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="tab-chip"
+                  data-active={filter === key}
+                  onClick={() => setFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -437,7 +483,12 @@ export default function DeckDetailPage() {
                     {subtitle && <div className="card-browser-sub">{subtitle}</div>}
                   </div>
                 </div>
-                <span className={`status-badge ${status.tone}`}>{status.label}</span>
+                <div className="row-gap" style={{ gap: 8, flexShrink: 0 }}>
+                  {hasMixedTypes && (
+                    <span className="type-chip">{getCardTypeLabel(card.type)}</span>
+                  )}
+                  <span className={`status-badge ${status.tone}`}>{status.label}</span>
+                </div>
               </div>
             );
           })}

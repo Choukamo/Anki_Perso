@@ -4,10 +4,11 @@ Application personnelle de cartes mémoire (SRS façon Anki), pensée pour être
 
 ## Fonctionnalités
 
-- **Répétition espacée (SRS SM-2)** : étapes d’apprentissage (`1 min`, `10 min`), réapprentissage sur erreur, 4 niveaux d’évaluation (`À revoir`, `Difficile`, `Bien`, `Facile`) avec estimation exacte de la prochaine révision, limite quotidienne de nouvelles cartes et mode **Révision libre**.
-- **2 paquets inclus sur l’Europe (46 pays souverains)** :
-  1. **Drapeaux d’Europe** : drapeau SVG haute netteté au recto → pays, capitale en français et mini-carte de localisation au verso.
-  2. **Carte d’Europe — Localisation** : carte muette interactive zoomable/déplaçable (avec pastilles tactiles pour les micro-États) + feedback immédiat (vert/rouge + ligne vers le bon pays).
+- **Répétition espacée progressive (SRS SM-2)** : sur chaque nouvelle carte, choix progressif (`À revoir` **1 min**, `Difficile` **10 min**, `Bien` **1 j**, `Facile` **3 j**), réapprentissage sur erreur, limite quotidienne configurable et mode **Révision libre**.
+- **Paquet unifié `Europe` (92 cartes = 46 pays × 2 compétences)** :
+  - **Drapeaux → Pays & Capitale** (46 cartes SVG haute netteté + mini-carte au verso) et **Localisation sur la carte** (46 cartes interactives) mélangés de manière variée sans jamais répéter le même pays deux fois de suite.
+  - Chaque compétence garde sa propre progression SRS indépendante (valider un drapeau ne valide jamais la localisation du pays).
+  - Carte d’Europe interactive avec **zoom tactile à deux doigts (pinch-to-zoom)**, déplacement fluide, boutons `+`/`−`/`↺`, pastilles tactiles pour les micro-États et feedback visuel immédiat.
 - **Synchronisation auto Téléphone ↔ Ordinateur** : mode hors-ligne immédiat dans `localStorage` + fusion automatique sans conflit via **Upstash Redis** et protection par **code PIN**.
 - **Ajout facile de nouvelles catégories** :
   - directement dans l’app via **Ajouter un paquet (IA / JSON)** (avec générateur de prompt prêt à copier), ou

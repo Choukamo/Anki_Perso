@@ -21,6 +21,7 @@ import {
   createInitialProgress,
   getRatingPreviews,
   reviewCard,
+  spaceSiblings,
 } from '@/lib/srs';
 import type { Card, CardProgress, Deck, Rating } from '@/types/anki';
 
@@ -40,12 +41,17 @@ function buildInitialSessionQueue(
   defaultNewPerDay: number
 ): string[] {
   if (practiceMode) {
-    const shuffled = [...deck.cards.map((c) => c.id)];
+    const cardById = new Map<string, Card>();
+    const shuffled: string[] = [];
+    for (const c of deck.cards) {
+      cardById.set(c.id, c);
+      shuffled.push(c.id);
+    }
     for (let i = shuffled.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
-    return shuffled;
+    return spaceSiblings(shuffled, cardById, 3);
   }
   return buildStudyQueue(
     deck,
@@ -154,7 +160,7 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
 
       // Keep cards still in learning/relearning inside this study session
       if (predictedNext.state === 'learning' || predictedNext.state === 'relearning') {
-        const offset = rating === 1 ? 2 : rating === 2 ? 4 : 6;
+        const offset = rating === 1 ? 2 : rating === 2 ? 5 : 6;
         const insertAt = Math.min(rest.length, offset);
         nextQueue = [...rest.slice(0, insertAt), currentCard.id, ...rest.slice(insertAt)];
       } else {
@@ -350,6 +356,11 @@ function StudySession({ deck, practiceMode }: { deck: Deck; practiceMode: boolea
                       <h1 className="card-question-text" style={{ textAlign: 'left', marginTop: 2 }}>
                         {currentCard.front.text}
                       </h1>
+                      {!revealed && (
+                        <p className="map-pinch-hint">
+                          Pince avec deux doigts ou utilise +/− pour zoomer
+                        </p>
+                      )}
                     </div>
 
                     {currentCard.front.flagCode && !revealed && (
